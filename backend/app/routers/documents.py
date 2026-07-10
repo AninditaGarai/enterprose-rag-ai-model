@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 from typing import List
 from ..database import get_db
 from ..models.document import Document
@@ -10,7 +11,7 @@ from ..core.auth import get_current_user, require_any_role
 import os
 import uuid
 
-router = APIRouter(prefix="/documents", tags=["documents"])
+router = APIRouter(tags=["documents"])
 
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -19,7 +20,7 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 @router.post("/upload")
 async def upload_document(
     file: UploadFile = File(...),
-    db: Session = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_any_role(UserRole.ADMIN, UserRole.EMPLOYEE))
 ):
     """Upload a document (PDF, DOCX, TXT, PPTX, MD, CSV, XLSX, HTML)."""
@@ -42,8 +43,8 @@ async def upload_document(
         status="processing"
     )
     db.add(document)
-    db.commit()
-    db.refresh(document)
+    await db.commit()
+    await db.refresh(document)
     
     # Trigger background ingestion
     ingest_file_task.delay(file_path, file.filename, file_extension, document.id)
@@ -52,7 +53,7 @@ async def upload_document(
 
 
 @router.post("/url")
-async def ingest_url(url: str, filename: str, db: Session = Depends(get_db), current_user: User = Depends(require_any_role(UserRole.ADMIN, UserRole.EMPLOYEE))):
+async def ingest_url(url: str, filename: str, db: AsyncSession = Depends(get_db), current_user: User = Depends(require_any_role(UserRole.ADMIN, UserRole.EMPLOYEE))):
     """Ingest a document from URL."""
     # Create document record
     document = Document(
@@ -62,8 +63,8 @@ async def ingest_url(url: str, filename: str, db: Session = Depends(get_db), cur
         status="processing"
     )
     db.add(document)
-    db.commit()
-    db.refresh(document)
+    await db.commit()
+    await db.refresh(document)
     
     # Trigger background ingestion
     ingest_url_task.delay(url, filename, document.id)
@@ -72,9 +73,10 @@ async def ingest_url(url: str, filename: str, db: Session = Depends(get_db), cur
 
 
 @router.get("/")
-async def list_documents(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+async def list_documents(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
     """List all documents."""
-    documents = db.query(Document).all()
+    result = await db.execute(select(Document))
+    documents = result.scalars().all()
     return [
         {
             "id": doc.id,
@@ -89,19 +91,24 @@ async def list_documents(db: Session = Depends(get_db), current_user: User = Dep
 
 
 @router.delete("/{document_id}")
-async def delete_document(document_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_any_role(UserRole.ADMIN, UserRole.EMPLOYEE))):
+async def delete_document(document_id: int, db: AsyncSession = Depends(get_db), current_user: User = Depends(require_any_role(UserRole.ADMIN, UserRole.EMPLOYEE))):
     """Delete a document and its chunks."""
-    document = db.query(Document).filter(Document.id == document_id).first()
+    result = await db.execute(select(Document).where(Document.id == document_id))
+    document = result.scalar_one_or_none()
     if not document:
         raise HTTPException(status_code=404, detail="Document not found")
     
     # Delete associated chunks
     from ..models.chunk import Chunk
-    db.query(Chunk).filter(Chunk.document_id == document_id).delete()
+    await db.execute(select(Chunk).where(Chunk.document_id == document_id))
+    chunks_result = await db.execute(select(Chunk).where(Chunk.document_id == document_id))
+    chunks = chunks_result.scalars().all()
+    for chunk in chunks:
+        await db.delete(chunk)
     
     # Delete document
-    db.delete(document)
-    db.commit()
+    await db.delete(document)
+    await db.commit()
     
     # Delete file if exists
     if document.file_path and os.path.exists(document.file_path):

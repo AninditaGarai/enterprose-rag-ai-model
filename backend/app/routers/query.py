@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 from pydantic import BaseModel
 from typing import List, Optional
 from app.database import get_db
@@ -11,7 +12,7 @@ from app.models.document import Document
 from langchain_groq import ChatGroq
 from app.config import settings
 
-router = APIRouter(prefix="/query", tags=["query"])
+router = APIRouter(tags=["query"])
 
 
 class QueryRequest(BaseModel):
@@ -26,10 +27,10 @@ class CompareRequest(BaseModel):
 
 
 @router.post("/")
-async def query(request: QueryRequest, db: Session = Depends(get_db)):
+async def query(request: QueryRequest, db: AsyncSession = Depends(get_db)):
     """Main RAG query endpoint."""
     agent = RAGAgent(db)
-    result = agent.run(
+    result = await agent.run(
         query=request.query,
         session_id=request.session_id,
         document_ids=request.document_ids
@@ -38,7 +39,7 @@ async def query(request: QueryRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/compare")
-async def compare_documents(request: CompareRequest, db: Session = Depends(get_db)):
+async def compare_documents(request: CompareRequest, db: AsyncSession = Depends(get_db)):
     """Compare answers across multiple documents."""
     llm = ChatGroq(model="llama3-70b-8192", api_key=settings.GROQ_API_KEY)
     
@@ -47,10 +48,11 @@ async def compare_documents(request: CompareRequest, db: Session = Depends(get_d
         # Run retrieval for this document
         from app.services.retrieval import RetrievalService
         retrieval_service = RetrievalService()
-        chunks = retrieval_service.hybrid_retrieve(db, request.query, document_ids=[doc_id])
+        chunks = await retrieval_service.hybrid_retrieve(db, request.query, document_ids=[doc_id])
         
         # Get document
-        document = db.query(Document).filter(Document.id == doc_id).first()
+        result = await db.execute(select(Document).where(Document.id == doc_id))
+        document = result.scalar_one_or_none()
         if not document:
             continue
         

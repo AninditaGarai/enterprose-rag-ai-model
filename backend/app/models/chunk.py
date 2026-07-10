@@ -16,7 +16,7 @@ class Chunk(Base):
     token_count = Column(Integer, nullable=True)
     heading = Column(String, nullable=True)
     section_name = Column(String, nullable=True)
-    chunk_metadata = Column(JSON, nullable=True)
+    chunk_metadata = Column('metadata', JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     
     document = relationship("Document", back_populates="chunks")

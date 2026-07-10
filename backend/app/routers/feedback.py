@@ -8,7 +8,7 @@ from ..models.user import User, UserRole
 from ..core.auth import get_current_user, require_role
 from datetime import datetime
 
-router = APIRouter(prefix="/feedback", tags=["feedback"])
+router = APIRouter(tags=["feedback"])
 
 
 class FeedbackRequest(BaseModel):

@@ -10,7 +10,7 @@ from ..models.user import User
 from ..core.auth import get_current_user
 from datetime import datetime
 
-router = APIRouter(prefix="/evaluation", tags=["evaluation"])
+router = APIRouter(tags=["evaluation"])
 
 
 class EvaluationRequest(BaseModel):
